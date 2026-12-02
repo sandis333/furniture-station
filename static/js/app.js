@@ -103,6 +103,7 @@ export class App {
             <p class="eyebrow">Darba uzdevuma tips</p>
             <h2>Ko vēlaties apstrādāt?</h2>
           </div>
+          <button id="openDocumentation" class="secondary-button" type="button">Dokumentācija</button>
         </div>
         <div class="choice-grid">
           <button class="choice-card order-type-card" type="button" data-type="MBK">
@@ -116,9 +117,21 @@ export class App {
         </div>
       </section>
     `;
+    this.elements.contentArea.querySelector('#openDocumentation')
+      .addEventListener('click', () => this.renderDocumentation());
     this.elements.contentArea.querySelectorAll('.order-type-card').forEach((button) => {
       button.addEventListener('click', () => this.loadOrders(button.dataset.type));
     });
+  }
+
+  renderDocumentation() {
+    if (!this.isAuthenticated) return;
+    this.currentView = 'documentation';
+    this.updateHeader('Dokumentācija', true);
+    this.elements.contentArea.innerHTML = `
+      <iframe class="documentation-frame" src="/dokumentacija.pdf"
+              title="Furnitūras izņemšanas stacijas dokumentācija"></iframe>
+    `;
   }
 
   async loadOrders(orderType) {
@@ -353,6 +366,133 @@ export class App {
     }
   }
 
+  formatKidLocation(kid) {
+    const cabinet = String(kid?.cabinet || '').trim();
+    const shelf = String(kid?.shelf || '').trim();
+    return [cabinet, shelf].filter(Boolean).join(':') || 'Atrašanās vieta nav norādīta';
+  }
+
+  parseShelfName(name) {
+    const match = /^([A-Z])(\d+)(?:-(\d+))?$/i.exec(String(name || '').trim());
+    if (!match) return null;
+    return {
+      column: match[1].toUpperCase().charCodeAt(0) - 64,
+      row: Number(match[2]),
+      section: Number(match[3] || 1),
+    };
+  }
+
+  renderCabinetMaps(session) {
+    const layouts = Array.isArray(session.cabinet_layouts)
+      ? session.cabinet_layouts
+      : [];
+    if (layouts.length === 0) return '';
+
+    const kidsByLocation = new Map();
+    (session.kids || []).forEach((kid) => {
+      const cabinet = String(kid.cabinet || '').trim();
+      const shelf = String(kid.shelf || '').trim();
+      const key = `${cabinet}:${shelf}`;
+      const locationKids = kidsByLocation.get(key) || [];
+      locationKids.push(kid);
+      kidsByLocation.set(key, locationKids);
+    });
+
+    const cards = layouts.map((layout) => {
+      const cabinet = String(layout.cabinet || '').trim();
+      const parsedShelves = (layout.shelves || [])
+        .map((shelf) => ({ ...shelf, parsed: this.parseShelfName(shelf.name) }))
+        .filter((shelf) => shelf.parsed);
+      const columns = layout.columns;
+      const rows = layout.rows;
+      if (columns <= 0 || rows <= 0) return '';
+
+      const shelvesByCell = new Map();
+      parsedShelves.forEach((shelf) => {
+        const cellKey = `${shelf.parsed.column}:${shelf.parsed.row}`;
+        const cellShelves = shelvesByCell.get(cellKey) || [];
+        cellShelves.push(shelf);
+        cellShelves.sort((left, right) => left.parsed.section - right.parsed.section);
+        shelvesByCell.set(cellKey, cellShelves);
+      });
+
+      const cells = [];
+      for (let row = 1; row <= rows; row += 1) {
+        for (let column = 1; column <= columns; column += 1) {
+          const shelves = shelvesByCell.get(`${column}:${row}`) || [];
+          if (shelves.length === 0) {
+            cells.push('<div class="cabinet-cell cabinet-cell-empty"></div>');
+            continue;
+          }
+
+          const shelfItems = shelves.map((shelf) => {
+            const name = String(shelf.name || '').trim();
+            const locationKids = kidsByLocation.get(`${cabinet}:${name}`) || [];
+            const isTarget = locationKids.length > 0;
+            const isScanned = isTarget && locationKids.every((kid) => kid.scanned);
+            const statusClass = isScanned
+              ? ' scanned-location'
+              : (isTarget ? ' target-location' : '');
+            const kidLabels = locationKids
+              .map((kid) => `KID ${this.escapeHtml(kid.kid)}`)
+              .join(', ');
+            const width = Math.max(Number(shelf.width) || 1, 1);
+            const fullAddress = `${cabinet}:${name}`;
+
+            return `
+              <div class="cabinet-shelf${statusClass}"
+                   style="flex: ${width} 1 0"
+                   title="${this.escapeHtml(fullAddress)}">
+                <strong>${this.escapeHtml(name)}</strong>
+                ${kidLabels ? `<span>${kidLabels}</span>` : ''}
+                ${isScanned ? '<span class="shelf-status">Noskenēts</span>' : ''}
+              </div>
+            `;
+          }).join('');
+          cells.push(`<div class="cabinet-cell">${shelfItems}</div>`);
+        }
+      }
+
+      const addresses = [...new Set(
+        (session.kids || [])
+          .filter((kid) => String(kid.cabinet || '').trim() === cabinet)
+          .map((kid) => this.formatKidLocation(kid)),
+      )];
+
+      return `
+        <article class="cabinet-map-card">
+          <div class="cabinet-map-header">
+            <div>
+              <span>Skapis</span>
+              <h3>${this.escapeHtml(cabinet)}</h3>
+            </div>
+            <p><span>Adreses:</span> ${addresses.map((address) => this.escapeHtml(address)).join(', ')}</p>
+          </div>
+          <div class="cabinet-map-scroll">
+            <div class="cabinet-map-grid"
+                 style="grid-template-columns: repeat(${columns}, minmax(var(--cabinet-cell-min-width), 1fr))">
+              ${cells.join('')}
+            </div>
+          </div>
+        </article>
+      `;
+    }).filter(Boolean).join('');
+
+    if (!cards) return '';
+    return `
+      <section class="cabinet-maps">
+        <div class="cabinet-maps-heading">
+          <h3>Konteineru atrašanās vietas</h3>
+          <div class="cabinet-map-legend">
+            <span><i class="legend-target"></i>Jāpaņem</span>
+            <span><i class="legend-scanned"></i>Noskenēts</span>
+          </div>
+        </div>
+        ${cards}
+      </section>
+    `;
+  }
+
   renderSession(session) {
     if (session.status === 'COMPLETED') {
       this.renderComplete(session);
@@ -360,10 +500,14 @@ export class App {
     }
     this.currentView = 'scanning';
     this.updateHeader(`${session.order_number} · ${session.article}`, false);
+    const cabinetMaps = this.renderCabinetMaps(session);
     const rows = session.kids.map((kid) => `
       <li class="scan-item ${kid.scanned ? 'scanned' : ''}">
         <span class="scan-check">${kid.scanned ? '✓' : '○'}</span>
-        <div><strong>KID ${kid.kid}</strong><span>${this.escapeHtml(kid.cabinet)}:${this.escapeHtml(kid.shelf)}</span></div>
+        <div>
+          <strong>KID ${kid.kid}</strong>
+          <span>Adrese: ${this.escapeHtml(this.formatKidLocation(kid))}</span>
+        </div>
         <span class="scan-count">obligāts</span>
       </li>
     `).join('');
@@ -376,6 +520,7 @@ export class App {
           <span>KID noskenēti</span>
         </div>
         <ul class="scan-list">${rows}</ul>
+        ${cabinetMaps}
         <button id="cancelSession" class="danger-button" type="button">Atcelt izņemšanu</button>
       </section>
     `;
@@ -474,7 +619,7 @@ export class App {
   }
 
   goBack() {
-    if (this.currentView === 'orders') {
+    if (this.currentView === 'orders' || this.currentView === 'documentation') {
       this.renderOrderTypes();
     } else if (this.currentView === 'articles') {
       this.loadOrders(this.selectedOrderType);

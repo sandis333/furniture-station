@@ -87,6 +87,18 @@ class SessionKidItem(BaseModel):
     scanned: bool = False
 
 
+class CabinetShelfItem(BaseModel):
+    name: str
+    width: int = 1
+
+
+class CabinetLayout(BaseModel):
+    cabinet: str
+    columns: int
+    rows: int
+    shelves: List[CabinetShelfItem] = Field(default_factory=list)
+
+
 class SelectionSummary(BaseModel):
     order_type: str
     order_number: str
@@ -114,6 +126,7 @@ class SessionData(BaseModel):
     order_complete: bool = False
     kids: List[SessionKidItem] = Field(default_factory=list)
     remaining_kids: List[SessionKidItem] = Field(default_factory=list)
+    cabinet_layouts: List[CabinetLayout] = Field(default_factory=list)
 
 
 class OrdersResponse(BaseModel):

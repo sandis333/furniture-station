@@ -1,9 +1,10 @@
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api_service import ApiService
@@ -230,6 +231,22 @@ async def start_session(data: BrowserStartSessionRequest):
 async def cancel_session(data: BrowserCancelSessionRequest):
     require_authorized_card()
     return (await api_service.cancel_session(data.session_id)).model_dump()
+
+
+@app.get("/dokumentacija.pdf", response_class=FileResponse)
+async def documentation():
+    require_authorized_card()
+    pdf_path = (
+        Path(__file__).resolve().parents[1]
+        / "docs"
+        / "Furnituras_iznemsanas_stacijas_dokumentacija.pdf"
+    )
+    return FileResponse(
+        pdf_path,
+        media_type="application/pdf",
+        filename=pdf_path.name,
+        content_disposition_type="inline",
+    )
 
 
 app.mount("/static", StaticFiles(directory="static"), name="static-files")

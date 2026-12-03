@@ -193,17 +193,25 @@ export class App {
     this.bindSearch();
   }
 
-  async selectOrder(order) {
+  async selectOrder(order, returnToOrderTypesIfEmpty = false) {
+    if (!this.isAuthenticated) return;
+    this.selectedOrderType = order.order_type;
     this.selectedOrder = order;
+    this.selectedArticle = null;
     this.showLoading('Ielādē artikulus…');
     try {
       const response = await this.request('/api/articles', {
         method: 'POST',
         body: JSON.stringify(order),
       });
-      this.renderArticles(response.data || []);
+      const articles = response.data || [];
+      if (returnToOrderTypesIfEmpty && articles.length === 0) {
+        this.renderOrderTypes();
+        return;
+      }
+      this.renderArticles(articles);
     } catch (error) {
-      this.renderError(error.message, () => this.selectOrder(order));
+      this.renderError(error.message, () => this.selectOrder(order, returnToOrderTypesIfEmpty));
     }
   }
 
@@ -544,7 +552,10 @@ export class App {
         <button id="newProcess" class="primary-button" type="button">Jauna izņemšana</button>
       </section>
     `;
-    document.getElementById('newProcess').addEventListener('click', () => this.renderOrderTypes());
+    document.getElementById('newProcess').addEventListener('click', () => this.selectOrder({
+      order_type: session.order_type,
+      order_number: session.order_number,
+    }, true));
   }
 
   openCancelSessionModal(sessionId) {
